@@ -16,7 +16,7 @@ clang -fobjc-arc -framework AppKit scripts/icon.m -o dist/icon
 dist/icon "$icons"
 iconutil -c icns "$icons" -o "$out/Resources/Rift.icns"
 cp resources/Info.plist "$out/"
-cp resources/Ridge.jpg "$out/Resources/"
+install -m 644 resources/*.jpg "$out/Resources/"
 cp "${CARGO_TARGET_DIR:-target}/release/rift" "$out/MacOS/Rift"
 strip -x "$out/MacOS/Rift"
 codesign --force --sign - dist/Rift.app

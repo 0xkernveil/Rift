@@ -1,3 +1,4 @@
+mod covers;
 mod library;
 
 use library::Library;

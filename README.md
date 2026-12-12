@@ -4,9 +4,16 @@ A lightweight remote desktop client for macOS. Find a computer, press Return, an
 
 ![Rift showing a library of fictional desktop profiles](docs/library.png)
 
+## Install
+
+[Download Rift for Apple silicon](https://github.com/0xkernveil/Rift/releases/latest) on macOS 14 or later. Open the disk image, drag **Rift** to **Applications**, then eject the disk image.
+
+The app is ad hoc signed and has no Apple notarization. macOS may block the first launch. Verify the download against the release checksum and review [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445).
+
 ## What works
 
 - Search by name, address, account or folder. Star frequently used desktops and revisit recent sessions.
+- Recognize desktops by their covers. Each profile keeps one of ten bundled architectural scenes through renames, sorting and restarts.
 - Create, edit, duplicate or delete profiles. Open multiple desktops in separate windows.
 - Connect directly over RDP with Network Level Authentication (CredSSP/NTLM) and TLS. Choose a desktop size up to 2560 × 1440, resize the window or go full screen.
 - Send keyboard, mouse, scroll and Ctrl + Alt + Delete input. Option maps to Alt and Command maps to the Windows key, except for reserved macOS shortcuts.
@@ -22,7 +29,9 @@ Use macOS 14 or later with Xcode Command Line Tools and stable Rust 1.94 or newe
 open dist/Rift.app
 ```
 
-The script creates an ad hoc signed local app. You can move it to Applications. This build has no Developer ID signature or Apple notarization.
+To build a drag-and-drop disk image for the host architecture, install `dmgbuild==2.0.0` in an active Python virtual environment and run `./scripts/build-dmg.sh`. The script writes the verified image and a SHA-256 checksum to `dist/`.
+
+## Shortcuts
 
 | Action | Shortcut |
 | --- | --- |

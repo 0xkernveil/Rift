@@ -75,13 +75,30 @@ static void logo(CGFloat x, CGFloat y, CGFloat s) {
         [path fill];
     }
 }
-static void landscape(NSRect r) {
+// Keep only the selected photograph decoded. imageNamed: would retain a
+// global cache of every photograph visited while browsing the library.
+static NSImage *coverImage(NSString *name) {
     static NSImage *art;
-    if (!art) {
-        NSString *path =
-            [[NSBundle mainBundle] pathForResource:@"Ridge" ofType:@"jpg"] ?: @"resources/Ridge.jpg";
-        art = [[NSImage alloc] initWithContentsOfFile:path];
+    static NSString *loaded;
+    if (!name.length)
+        name = @"Ridge";
+    if (![name isEqual:loaded]) {
+        NSString *path = [[NSBundle mainBundle] pathForResource:name ofType:@"jpg"];
+        if (!path && ![[NSBundle.mainBundle bundlePath].pathExtension isEqual:@"app"])
+            path = [NSString stringWithFormat:@"resources/%@.jpg", name];
+        art = path ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
+        if (!art && ![name isEqual:@"Ridge"]) {
+            loaded = nil;
+            return coverImage(@"Ridge");
+        }
+        art.cacheMode = NSImageCacheNever;
+        loaded = [name copy];
     }
+    return art;
+}
+
+static void landscape(NSRect r, NSString *name) {
+    NSImage *art = coverImage(name);
     if (!art)
         return;
     [NSGraphicsContext saveGraphicsState];

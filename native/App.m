@@ -315,10 +315,10 @@ static const CGFloat Sidebar = 214;
                          : _category == 2           ? @"Your last connections will appear here."
                                                     : @"Create a connection or import existing profiles.";
         label(note, R(x, 318, w, 26), 13, Reg, Muted, NSTextAlignmentCenter);
-        landscape(R(rx, 43, rw, s.height - 86));
+        landscape(R(rx, 43, rw, s.height - 86), @"Ridge");
         return;
     }
-    landscape(R(rx, 43, rw, 164));
+    landscape(R(rx, 43, rw, 164), _selected[@"cover"]);
     box(R(rx + 12, 177, 70, 70), 18, C(0x131413));
     box(R(rx + 17, 182, 60, 60), 14, C(0x252a22));
     strokeBox(R(rx + 17, 182, 60, 60), 14, C(0x40473a));

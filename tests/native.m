@@ -24,6 +24,15 @@ static void doubleClick(LibraryWindow *window) {
     [window sendEvent:event];
 }
 
+static void testCovers(void) {
+    NSImage *first = coverImage(@"Ridge");
+    NSCAssert(first.isValid && first == coverImage(@"Ridge"), @"The active image must be reused");
+    NSImage *second = coverImage(@"Oculus");
+    NSCAssert(second.isValid && second != first, @"Selecting a different cover must update the image");
+    NSCAssert(coverImage(@"Missing") == coverImage(@"Ridge"), @"A missing cover must fall back to Ridge");
+    puts("Cover loading, switching and fallback passed");
+}
+
 static void testZoom(void) {
     LibraryWindow *window = [[LibraryWindow alloc]
         initWithContentRect:NSMakeRect(0, 0, 600, 400)
@@ -79,6 +88,7 @@ int main(int argc, char **argv) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp finishLaunching];
+        testCovers();
         testZoom();
         if (argc == 2 && !strcmp(argv[1], "--keychain"))
             testKeychain();

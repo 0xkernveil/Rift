@@ -175,11 +175,29 @@ impl Library {
     }
 
     pub fn command(&mut self, req: Value) -> Result<Value> {
+        let op = field(&req, "op");
+        if op == "list" {
+            let entries = self
+                .data
+                .entries
+                .iter()
+                .map(|entry| {
+                    let mut row = json!(entry);
+                    row["cover"] = Value::from(crate::covers::name(entry.id));
+                    row
+                })
+                .collect::<Vec<_>>();
+            let mut result = json!({});
+            result["entries"] = Value::Array(entries);
+            return Ok(result);
+        }
+        if op == "preview" {
+            return self.preview(&req["paths"]);
+        }
+
         let mut id = req["id"].as_u64().unwrap_or(0);
         let mut next = self.data.clone();
-        match field(&req, "op") {
-            "list" => return Ok(json!({"entries":self.data.entries})),
-            "preview" => return self.preview(&req["paths"]),
+        match op {
             "import" => {
                 let profiles = std::mem::take(&mut self.preview.profiles);
                 for p in profiles {
@@ -359,6 +377,28 @@ mod tests {
             .unwrap();
         assert_eq!(res["port"], 3391);
         assert_eq!(fs::read_to_string(path).unwrap(), raw);
+    }
+
+    #[test]
+    fn covers_follow_profiles_through_edits_and_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::open(dir.path()).unwrap();
+        for host in ["one.example", "two.example"] {
+            lib.command(json!({"op":"save","host":host})).unwrap();
+        }
+        let rows = lib.command(json!({"op":"list"})).unwrap();
+        let old = &rows["entries"][1]["cover"];
+        assert_ne!(old, &rows["entries"][0]["cover"]);
+        lib.command(json!({"op":"delete","id":1})).unwrap();
+        lib.command(json!({"op":"save","id":2,"host":"new.example","name":"Edited"}))
+            .unwrap();
+        assert!(!fs::read_to_string(&lib.path).unwrap().contains("cover"));
+        drop(lib);
+        let mut reopened = Library::open(dir.path()).unwrap();
+        assert_eq!(
+            *old,
+            reopened.command(json!({"op":"list"})).unwrap()["entries"][0]["cover"]
+        );
     }
 
     #[test]
