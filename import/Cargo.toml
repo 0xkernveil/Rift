@@ -1,0 +1,12 @@
+[package]
+name = "rift-import"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Local RDP connection metadata import for Rift"
+
+[dependencies]
+csv = "1.3"
+quick-xml = "0.38"
+rusqlite = "0.37"
+serde = { version = "1", features = ["derive"] }

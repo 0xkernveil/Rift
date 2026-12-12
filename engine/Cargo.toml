@@ -1,0 +1,23 @@
+[package]
+name = "rift-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+description = "An on-demand RDP session worker for Rift"
+
+[dependencies]
+ironrdp-connector = "0.12"
+ironrdp-core = "0.3"
+ironrdp-graphics = "0.11.1"
+ironrdp-pdu = "0.11.1"
+ironrdp-session = "0.14"
+ironrdp-tokio = "0.12"
+rustls-platform-verifier = "0.7"
+sha2 = "0.11"
+tokio = { version = "1.52", features = ["rt", "net", "sync", "time", "macros", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+x509-cert = { version = "0.3", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }

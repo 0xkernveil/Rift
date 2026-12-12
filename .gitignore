@@ -1,0 +1,16 @@
+**/target/
+**/.DS_Store
+/.local/
+/dist/
+*.rdp
+*.rdm
+*.csv
+*.db*
+*.log
+*.pfx
+*.pem
+.env*
+*.app/
+profiles.json
+/engine/Cargo.lock
+/import/Cargo.lock
