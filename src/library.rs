@@ -17,6 +17,10 @@ pub struct Entry {
     pub profile: Profile,
     favorite: bool,
     last_used: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential_id: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -47,6 +51,8 @@ impl Data {
             profile,
             favorite: false,
             last_used: 0,
+            certificate: None,
+            credential_id: None,
         });
         self.next_id
     }
@@ -186,7 +192,21 @@ impl Library {
                     return Err("No new connections to import.".into());
                 }
             }
-            "save" => {
+            "trust" => {
+                let entry = next.entry(id)?;
+                let fp = field(&req, "fingerprint");
+                if entry.certificate.is_some()
+                    || entry.profile.host != field(&req, "host")
+                    || Some(u64::from(entry.profile.port)) != req["port"].as_u64()
+                    || fp.len() != 64
+                    || !fp.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err("The connection or certificate changed. Check it again.".into());
+                }
+                entry.certificate = Some(fp.to_ascii_uppercase());
+            }
+            "forget_certificate" => next.entry(id)?.certificate = None,
+            "validate" | "save" => {
                 let (host, port) = parse_address(field(&req, "host"), field(&req, "port"))?;
                 let profile = validate(Profile {
                     name: field(&req, "name").into(),
@@ -196,14 +216,37 @@ impl Library {
                     domain: field(&req, "domain").into(),
                     folder: field(&req, "folder").into(),
                 })?;
+                if field(&req, "op") == "validate" {
+                    return Ok(json!(profile));
+                }
                 if id == 0 {
                     id = next.add(profile)
                 } else {
                     let e = next.entry(id)?;
                     if profile.host != e.profile.host || profile.port != e.profile.port {
-                        e.last_used = 0
+                        e.certificate = None;
+                        e.credential_id = None;
+                        e.last_used = 0;
+                    }
+                    if profile.username != e.profile.username || profile.domain != e.profile.domain
+                    {
+                        e.credential_id = None;
                     }
                     e.profile = profile;
+                }
+                if let Some(value) = req.get("credential_id") {
+                    let e = next.entry(id)?;
+                    e.credential_id = match value.as_str() {
+                        Some(s)
+                            if s.len() == 32
+                                && s.bytes().all(|b| b.is_ascii_hexdigit())
+                                && !e.profile.username.is_empty() =>
+                        {
+                            Some(s.into())
+                        }
+                        None if value.is_null() => None,
+                        _ => return Err("Invalid Keychain reference or missing username.".into()),
+                    };
                 }
             }
             "star" => {
@@ -271,6 +314,53 @@ mod tests {
         assert_eq!(lib.command(req).unwrap()["duplicates"], 2);
         assert_eq!(lib.data.entries.len(), 1);
     }
+    #[test]
+    fn trust_and_credentials_are_scoped_and_survive_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::open(dir.path()).unwrap();
+        let mut save = json!({"op":"save","host":"lab.example","username":"alpha","credential_id":"a".repeat(32)});
+        lib.command(save.clone()).unwrap();
+        let mut trust = json!({"op":"trust","id":1,"host":"lab.example","port":3389,"fingerprint":"f".repeat(64)});
+        lib.command(trust.clone()).unwrap();
+        assert!(lib.command(trust.clone()).is_err());
+        drop(lib);
+        let mut lib = Library::open(dir.path()).unwrap();
+        let e = lib.find(1).unwrap();
+        assert_eq!(e.certificate, Some("F".repeat(64)));
+        assert_eq!(e.credential_id, Some("a".repeat(32)));
+        save.as_object_mut().unwrap().remove("credential_id");
+        save["id"] = json!(1);
+        save["username"] = json!("beta");
+        lib.command(save.clone()).unwrap();
+        assert!(lib.find(1).unwrap().credential_id.is_none());
+        assert!(lib.find(1).unwrap().certificate.is_some());
+        save["port"] = json!("3390");
+        lib.command(save).unwrap();
+        assert!(lib.find(1).unwrap().certificate.is_none());
+        assert!(lib.command(trust.clone()).is_err());
+        trust["port"] = json!(3390);
+        lib.command(trust).unwrap();
+        lib.command(json!({"op":"forget_certificate","id":1}))
+            .unwrap();
+        assert!(lib.find(1).unwrap().certificate.is_none());
+    }
+
+    #[test]
+    fn legacy_entry_loads_without_trust_or_keychain_and_validation_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles.json");
+        let raw=json!({"next_id":1,"entries":[{"id":1,"host":"host.example","name":"Lab","domain":"","username":"","port":3389,"folder":"","favorite":true,"last_used":0}]}).to_string();
+        fs::write(&path, &raw).unwrap();
+        let mut lib = Library::open(dir.path()).unwrap();
+        let e = lib.find(1).unwrap();
+        assert!(e.certificate.is_none() && e.credential_id.is_none());
+        let res = lib
+            .command(json!({"op":"validate","host":"demo.example:3391"}))
+            .unwrap();
+        assert_eq!(res["port"], 3391);
+        assert_eq!(fs::read_to_string(path).unwrap(), raw);
+    }
+
     #[test]
     fn corrupt_library_is_preserved() {
         let dir = tempfile::tempdir().unwrap();

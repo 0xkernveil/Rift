@@ -1,6 +1,8 @@
 #import "Desktop.h"
 #import "Dialogs.h"
+#import "Keychain.h"
 #import "LibraryList.h"
+#import "LibraryWindow.h"
 
 extern char *rift_request(const char *);
 extern void rift_free(char *);
@@ -35,11 +37,56 @@ static NSMenu *submenu(NSMenu *bar, NSString *title) {
     i.submenu = m;
     return m;
 }
+static BOOL sameAccount(NSDictionary *a, NSDictionary *b) {
+    for (NSString *field in @[ @"host", @"port", @"username", @"domain" ])
+        if (![a[field] isEqual:b[field]])
+            return NO;
+    return YES;
+}
+
+// Only metadata and an opaque identifier cross the JSON boundary. Commit the
+// new reference before removing the old item, so failed writes can roll back.
+static NSDictionary *saveProfile(NSDictionary *previous, NSDictionary *fields, NSString *password,
+                                 BOOL keep) {
+    NSMutableDictionary *req = [fields mutableCopy];
+    req[@"op"] = @"validate";
+    NSDictionary *normalized = request(req);
+    if (!normalized)
+        return nil;
+    NSString *old = previous[@"credential_id"];
+    NSString *reference = nil;
+    if (keep && password.length) {
+        if (![normalized[@"username"] length]) {
+            alert(@"Username required", @"Enter the account for this password.", @[ @"OK" ]);
+            return nil;
+        }
+        reference = createPassword(normalized, password);
+        if (!reference)
+            return nil;
+    } else if (keep && old && sameAccount(previous, normalized)) {
+        reference = old;
+    } else if (keep) {
+        alert(@"Password required", @"Enter a password for this account or turn off Remember password.",
+              @[ @"OK" ]);
+        return nil;
+    }
+    req[@"op"] = @"save";
+    req[@"credential_id"] = reference ?: NSNull.null;
+    NSDictionary *result = request(req);
+    if (![old isEqual:reference]) {
+        if (result)
+            removePassword(previous, old);
+        else
+            removePassword(normalized, reference);
+    }
+    return result;
+}
+
 @interface Session : NSObject
 @property RiftDesktop *desktop;
 @property NSDictionary *entry;
 @property NSString *fingerprint, *error;
-@property BOOL connected;
+@property BOOL connected, retry;
 @property Form *pendingLogin;
 @end
 @implementation Session
@@ -112,6 +159,9 @@ static const CGFloat Sidebar = 214;
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
     return YES;
 }
+- (NSRect)windowWillUseStandardFrame:(NSWindow *)window defaultFrame:(NSRect)frame {
+    return window.screen ? window.screen.visibleFrame : frame;
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     if (self.startupError.length) {
         alert(@"Could not open Rift", self.startupError, @[ @"Quit" ]);
@@ -121,13 +171,13 @@ static const CGFloat Sidebar = 214;
     [self menus];
     _sessions = [NSMutableDictionary new];
     NSRect initial = R(0, 0, 1110, 730);
-    _window =
-        [[NSWindow alloc] initWithContentRect:initial
-                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView |
-                                              NSWindowStyleMaskResizable | NSWindowStyleMaskClosable |
-                                              NSWindowStyleMaskMiniaturizable
-                                      backing:NSBackingStoreBuffered
-                                        defer:NO];
+    _window = [[LibraryWindow alloc]
+        initWithContentRect:initial
+                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView |
+                            NSWindowStyleMaskResizable | NSWindowStyleMaskClosable |
+                            NSWindowStyleMaskMiniaturizable
+                    backing:NSBackingStoreBuffered
+                      defer:NO];
     _window.title = @"Rift";
     _window.titlebarAppearsTransparent = YES;
     _window.titleVisibility = NSWindowTitleHidden;
@@ -420,6 +470,10 @@ static const CGFloat Sidebar = 214;
     menuItem(m, @"Connect…", @selector(openSelected:), @"", self);
     menuItem(m, @"Edit…", @selector(editEntry:), @"", self);
     menuItem(m, _star.active ? @"Remove from Favorites" : @"Add to Favorites", @selector(toggle:), @"", self);
+    if (_selected[@"credential_id"])
+        menuItem(m, @"Forget Saved Password…", @selector(forgetPassword:), @"", self);
+    if (_selected[@"certificate"])
+        menuItem(m, @"Forget Trusted Certificate…", @selector(forgetTrust:), @"", self);
     menuItem(m, @"Copy Address", @selector(copyAddress:), @"", self);
     menuItem(m, @"Duplicate…", @selector(duplicate:), @"", self);
     [m addItem:NSMenuItem.separatorItem];
@@ -437,12 +491,34 @@ static const CGFloat Sidebar = 214;
     if (request(@{@"op" : @"star", @"id" : _selected[@"id"]}))
         [self reload:_selected[@"id"]];
 }
+- (void)forgetTrust:(id)sender {
+    if (alert(@"Forget trusted certificate?", address(_selected), @[ @"Cancel", @"Forget" ]) != 1)
+        return;
+    if (request(@{@"op" : @"forget_certificate", @"id" : _selected[@"id"]}))
+        [self reload:_selected[@"id"]];
+}
+- (void)forgetPassword:(id)sender {
+    if (alert(@"Remove the saved password from Keychain?", address(_selected), @[ @"Cancel", @"Remove" ]) !=
+        1)
+        return;
+    if (saveProfile(_selected, [self fieldsForEntry:_selected], nil, NO))
+        [self reload:_selected[@"id"]];
+}
+- (NSMutableDictionary *)fieldsForEntry:(NSDictionary *)entry {
+    NSMutableDictionary *fields =
+        [[entry dictionaryWithValuesForKeys:@[ @"id", @"host", @"username", @"domain", @"name", @"folder" ]]
+            mutableCopy];
+    fields[@"port"] = [entry[@"port"] stringValue];
+    return fields;
+}
 - (void)remove:(id)sender {
     if (alert(@"Delete connection?",
               [NSString stringWithFormat:@"Remove “%@” from this Mac’s Rift library?", _selected[@"name"]],
               @[ @"Cancel", @"Delete" ]) == 1) {
-        if (request(@{@"op" : @"delete", @"id" : _selected[@"id"]}))
+        if (request(@{@"op" : @"delete", @"id" : _selected[@"id"]})) {
+            removePassword(_selected, _selected[@"credential_id"]);
             [self reload:nil];
+        }
     }
 }
 - (void)create:(id)sender {
@@ -454,7 +530,7 @@ static const CGFloat Sidebar = 214;
 }
 - (void)duplicate:(id)sender {
     NSMutableDictionary *e = _selected.mutableCopy;
-    [e removeObjectForKey:@"id"];
+    [e removeObjectsForKeys:@[ @"id", @"certificate", @"credential_id" ]];
     e[@"name"] = [e[@"name"] stringByAppendingString:@" copy"];
     [self editProfile:e];
 }
@@ -462,7 +538,7 @@ static const CGFloat Sidebar = 214;
     Form *f = [[Form alloc] initWithTitle:e[@"id"] ? @"Edit connection" : @"New connection"
                                      note:@"Save a remote desktop on this Mac."
                                    action:@"Save"
-                                   height:496];
+                                   height:604];
     [f add:@"name" title:@"Name" value:e[@"name"] hint:@"Use the host name" frame:R(28, 139, 410, 39)];
     [f add:@"host" title:@"Host" value:e[@"host"] hint:@"Hostname or IP address" frame:R(28, 216, 300, 39)];
     [f add:@"port" title:@"Port" value:[e[@"port"] stringValue] hint:@"3389" frame:R(342, 216, 96, 39)];
@@ -477,11 +553,24 @@ static const CGFloat Sidebar = 214;
         value:e[@"folder"]
          hint:@"Optional folder name"
         frame:R(28, 370, 410, 39)];
+    [f passwordAt:447 saved:e[@"credential_id"] != nil editing:YES];
     while ([f run:@"host"]) {
         NSMutableDictionary *req = [@{@"op" : @"save", @"id" : e[@"id"] ?: @0} mutableCopy];
-        for (NSString *key in f.inputs)
+        for (NSString *key in @[ @"name", @"host", @"port", @"username", @"domain", @"folder" ])
             req[key] = f.inputs[key].stringValue;
-        NSDictionary *res = request(req);
+        BOOL keep = f.remember.state == NSControlStateValueOn;
+        NSString *secret = f.inputs[@"password"].stringValue;
+        if (secret.length && !keep) {
+            if (alert(@"Save password in Keychain?", @"Passwords can only be saved in macOS Keychain.",
+                      @[ @"Save in Keychain", @"Cancel" ]) != 0)
+                continue;
+            keep = YES;
+        }
+        if (!keep && e[@"credential_id"] &&
+            alert(@"Remove saved password?", @"Saving will remove this profile’s password from Keychain.",
+                  @[ @"Cancel", @"Remove" ]) != 1)
+            continue;
+        NSDictionary *res = saveProfile(e, req, secret, keep);
         if (res) {
             [self filter:0 folder:nil];
             [self reload:res[@"id"]];
@@ -556,20 +645,32 @@ static const CGFloat Sidebar = 214;
     Form *f = [[Form alloc] initWithTitle:@"Connect to desktop"
                                      note:address(entry)
                                    action:@"Connect"
-                                   height:427];
+                                   height:458];
     [f add:@"username" title:@"Username" value:entry[@"username"] hint:@"Username" frame:R(28, 139, 225, 39)];
     [f add:@"domain" title:@"Domain" value:entry[@"domain"] hint:@"Optional" frame:R(267, 139, 171, 39)];
-    [f add:@"password"
-        title:@"Password"
-        value:nil
-         hint:@"Used only for this session"
-        frame:R(28, 216, 410, 39)];
+    [f passwordAt:216 saved:entry[@"credential_id"] != nil editing:NO];
     [f resolution];
     while ([f run:[f.inputs[@"username"].stringValue length] ? @"password" : @"username"]) {
-        if (!f.inputs[@"username"].stringValue.length || !f.inputs[@"password"].stringValue.length) {
-            alert(@"Sign-in details required", @"Enter a username and password to connect.", @[ @"OK" ]);
+        for (NSString *key in @[ @"username", @"domain" ])
+            f.inputs[key].stringValue = [f.inputs[key].stringValue
+                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!f.inputs[@"username"].stringValue.length) {
+            alert(@"Username required", @"Enter your account to connect.", @[ @"OK" ]);
             continue;
         }
+        BOOL typed = f.inputs[@"password"].stringValue.length > 0;
+        if (!typed) {
+            if (!entry[@"credential_id"] || ![entry[@"username"] isEqual:f.inputs[@"username"].stringValue] ||
+                ![entry[@"domain"] isEqual:f.inputs[@"domain"].stringValue]) {
+                alert(@"Password required", @"Enter a password for this account.", @[ @"OK" ]);
+                continue;
+            }
+            NSString *password = readPassword(entry);
+            if (!password.length)
+                continue;
+            f.inputs[@"password"].stringValue = password;
+        }
+        f.saveAfterLogin = typed && f.remember.state == NSControlStateValueOn;
         [self start:entry form:f pin:nil];
         return;
     }
@@ -594,9 +695,10 @@ static const CGFloat Sidebar = 214;
     }
     Session *s = [Session new];
     s.entry = entry;
-    // Keep the secure field only until the initial certificate decision.
-    // A verified, one-time retry must not ask for credentials a second time.
-    if (!pin)
+    s.retry = pin != nil;
+    // Release the form at sign-in unless the user requested a Keychain write.
+    // In that case wait for the first authenticated frame before saving.
+    if (!pin || f.saveAfterLogin)
         s.pendingLogin = f;
     else
         f.inputs[@"password"].stringValue = @"";
@@ -608,7 +710,7 @@ static const CGFloat Sidebar = 214;
     Session *s = _sessions[key];
     switch (kind) {
     case 0:
-        if ([message isEqual:@"Signing in"]) {
+        if ([message isEqual:@"Signing in"] && !s.pendingLogin.saveAfterLogin) {
             s.pendingLogin.inputs[@"password"].stringValue = @"";
             s.pendingLogin = nil;
         }
@@ -625,9 +727,10 @@ static const CGFloat Sidebar = 214;
         [_sessions removeObjectForKey:key];
         [s.desktop finish:s.error];
         if (s.fingerprint) {
-            if (!s.pendingLogin) {
+            if (s.retry || s.entry[@"certificate"] || !s.pendingLogin) {
                 alert(@"Certificate changed",
-                      @"Rift stopped because the server certificate changed during verification.",
+                      @"The certificate differs from the one you trusted. No sign-in was attempted. Verify "
+                      @"the change with your administrator before using More → Forget Trusted Certificate.",
                       @[ @"OK" ]);
                 break;
             }
@@ -635,14 +738,26 @@ static const CGFloat Sidebar = 214;
             if (fp.length == 64)
                 fp = [NSString
                     stringWithFormat:@"%@\n%@", [fp substringToIndex:32], [fp substringFromIndex:32]];
-            NSString *body =
-                [NSString stringWithFormat:
-                              @"macOS could not verify %@. Confirm this SHA-256 fingerprint with your "
-                              @"administrator before retrying. Trust applies only to the next attempt.\n\n%@",
-                              address(s.entry), fp];
-            if (alert(@"Verify server identity", body, @[ @"Cancel", @"Trust once and retry" ]) == 1) {
+            NSString *body = [NSString
+                stringWithFormat:@"macOS could not verify %@. Confirm this SHA-256 fingerprint with your "
+                                 @"administrator before trusting it for this connection.\n\n%@",
+                                 address(s.entry), fp];
+            NSInteger choice =
+                alert(@"Verify server identity", body, @[ @"Cancel", @"Trust Once", @"Trust and Remember" ]);
+            if (choice == 1 || choice == 2) {
                 for (NSDictionary *entry in _all) {
                     if ([entry[@"id"] isEqual:s.entry[@"id"]] && [address(entry) isEqual:address(s.entry)]) {
+                        if (choice == 2) {
+                            if (!request(@{
+                                    @"op" : @"trust",
+                                    @"id" : entry[@"id"],
+                                    @"host" : entry[@"host"],
+                                    @"port" : entry[@"port"],
+                                    @"fingerprint" : s.fingerprint
+                                }))
+                                return;
+                            [self reload:_selected[@"id"]];
+                        }
                         [self start:entry form:s.pendingLogin pin:s.fingerprint];
                         return;
                     }
@@ -663,10 +778,20 @@ static const CGFloat Sidebar = 214;
         s.connected = YES;
         for (NSDictionary *e in _all)
             if ([e[@"id"] isEqual:s.entry[@"id"]] && [address(e) isEqual:address(s.entry)]) {
+                Form *f = s.pendingLogin;
+                if (f.saveAfterLogin && sameAccount(e, s.entry) &&
+                    [e[@"credential_id"] ?: @"" isEqual:s.entry[@"credential_id"] ?: @""]) {
+                    NSMutableDictionary *fields = [self fieldsForEntry:e];
+                    fields[@"username"] = f.inputs[@"username"].stringValue;
+                    fields[@"domain"] = f.inputs[@"domain"].stringValue;
+                    saveProfile(e, fields, f.inputs[@"password"].stringValue, YES);
+                }
                 if (request(@{@"op" : @"connected", @"id" : e[@"id"]}))
                     [self reload:_selected[@"id"]];
                 break;
             }
+        s.pendingLogin.inputs[@"password"].stringValue = @"";
+        s.pendingLogin = nil;
     }
 }
 @end

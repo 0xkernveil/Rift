@@ -18,6 +18,8 @@ static NSInteger alert(NSString *title, NSString *body, NSArray<NSString *> *but
 @property Action *submit, *cancel;
 @property(copy) NSString *heading, *subtitle;
 @property NSInteger resolutionIndex;
+@property NSButton *remember;
+@property BOOL saveAfterLogin;
 @property NSArray<Action *> *sizes;
 @end
 @implementation Form
@@ -46,7 +48,7 @@ static NSInteger alert(NSString *title, NSString *body, NSArray<NSString *> *but
         _panel.contentView = _canvas;
         __weak Form *form = self;
         _canvas.paint = ^(NSRect b) {
-            (void)b;
+            box(b, 0, Ground);
             text(form.heading, R(28, 38, 410, 30), 22, Demi, Ink);
             text(form.subtitle, R(28, 73, 414, 21), 13, Reg, Muted);
             for (NSDictionary *l in form.labels) {
@@ -95,10 +97,25 @@ static NSInteger alert(NSString *title, NSString *body, NSArray<NSString *> *but
     f.delegate = self;
     _inputs[name] = f;
 }
+- (void)passwordAt:(CGFloat)y saved:(BOOL)saved editing:(BOOL)editing {
+    NSString *hint = saved ? (editing ? @"Saved · enter a new password to replace" : @"Use saved password")
+                           : (editing ? @"Optional" : @"Enter password");
+    [self add:@"password" title:@"Password" value:nil hint:hint frame:R(28, y, 410, 39)];
+    _remember = [NSButton checkboxWithTitle:@"Remember password in Keychain" target:nil action:nil];
+    _remember.frame = R(26, y + 46, 416, 24);
+    _remember.state = editing && saved ? NSControlStateValueOn : NSControlStateValueOff;
+    if (saved && !editing)
+        _remember.title = @"Update Keychain if I enter a new password";
+    _remember.attributedTitle = [[NSAttributedString alloc]
+        initWithString:_remember.title
+            attributes:@{NSForegroundColorAttributeName : Ink, NSFontAttributeName : font(13, Reg)}];
+    _remember.contentTintColor = Sage;
+    [_canvas addSubview:_remember];
+}
 - (void)resolution {
     [_labels addObject:@{
         @"title" : @"Desktop size",
-        @"rect" : [NSValue valueWithRect:R(28, 295, 410, 34)],
+        @"rect" : [NSValue valueWithRect:R(28, 326, 410, 34)],
         @"popup" : @YES
     }];
     __weak Form *form = self;
@@ -113,7 +130,7 @@ static NSInteger alert(NSString *title, NSString *body, NSArray<NSString *> *but
                 item.needsDisplay = YES;
             }
         });
-        choice.frame = R(28 + i * 104, 295, 98, 36);
+        choice.frame = R(28 + i * 104, 326, 98, 36);
         choice.active = i == _resolutionIndex;
         [options addObject:choice];
     }

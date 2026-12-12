@@ -5,7 +5,13 @@ fn main() {
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("rift_native");
-    for framework in ["AppKit", "Foundation", "QuartzCore", "CoreGraphics"] {
+    for framework in [
+        "AppKit",
+        "Foundation",
+        "QuartzCore",
+        "CoreGraphics",
+        "Security",
+    ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

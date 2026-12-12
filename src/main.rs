@@ -60,10 +60,10 @@ unsafe extern "C" fn rift_start(
     width: u16,
     height: u16,
 ) -> bool {
-    let Some(profile) = LIBRARY.with_borrow(|lib| Some(lib.as_ref()?.find(entry)?.profile.clone()))
-    else {
+    let Some(saved) = LIBRARY.with_borrow(|lib| lib.as_ref()?.find(entry).cloned()) else {
         return false;
     };
+    let profile = saved.profile;
     let config = Config {
         host: profile.host,
         port: profile.port,
@@ -72,11 +72,13 @@ unsafe extern "C" fn rift_start(
         username: unsafe { string(username) },
         domain: unsafe { string(domain) },
         password: unsafe { string(password) },
-        pin: if pin.is_null() {
-            None
-        } else {
-            Some(unsafe { string(pin) })
-        },
+        pin: saved.certificate.or_else(|| {
+            if pin.is_null() {
+                None
+            } else {
+                Some(unsafe { string(pin) })
+            }
+        }),
     };
     let Ok(handle) = rift_engine::start(config, move |event| match event {
         Event::Status(s) => post(session, 0, &s),

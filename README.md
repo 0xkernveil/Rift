@@ -32,6 +32,7 @@ The script creates an ad hoc signed local app. You can move it to Applications. 
 | Import | ⌘ I |
 | Connect | Return or double-click |
 | Show library | ⌘ 0 |
+| Fill the visible screen or restore the library | Double-click the empty top bar |
 
 ## Bring your connections
 
@@ -44,7 +45,7 @@ Name,Host,Port,Username,Domain,Folder
 Atlas Studio,atlas.example.com,3389,designer,STUDIO,Office
 ```
 
-Rift skips existing profiles with the same name, endpoint, account and folder. It preserves distinct labels for the same host. Encrypted vaults and saved passwords are unsupported. For a compatible default RDM library, the following command imports directly without a preview while Rift is closed.
+Rift skips existing profiles with the same name, endpoint, account and folder. It preserves distinct labels for the same host. Rift does not import passwords or decrypt vaults. For a compatible default RDM library, the following command imports directly without a preview while Rift is closed.
 
 ```sh
 dist/Rift.app/Contents/MacOS/Rift --import-rdm
@@ -52,9 +53,13 @@ dist/Rift.app/Contents/MacOS/Rift --import-rdm
 
 ## Privacy and trust
 
-Rift stores profile metadata, favorites and the time of the last successful desktop frame in `~/Library/Application Support/Rift/profiles.json`. This is a local, unencrypted, owner-only file. Treat it as private. Rift asks for a password at connection time and does not save it to the library.
+Rift stores profile metadata, favorites and the time of the last successful desktop frame in `~/Library/Application Support/Rift/profiles.json`. This is a local, unencrypted, owner-only file. Treat it as private. The file can also contain a certificate fingerprint and an opaque Keychain reference. Passwords never go into the profile file.
 
-Rift checks the server certificate before sign-in. If the certificate is untrusted, compare its SHA-256 fingerprint with one obtained from a trusted source. **Trust once and retry** permits one new connection to that exact certificate. Cancel if you cannot verify it.
+To add a password to an existing profile, select it, press **⌘ E**, enter a username and password, and select **Remember password in Keychain**. You can also opt in when connecting. In that case Rift saves the password after receiving the first desktop frame. Leave the password field empty on subsequent connections to use the saved password. Changing the endpoint or account requires a new password. Choose **More → Forget Saved Password** to remove it.
+
+Rift checks the server certificate before sign-in. If the certificate is untrusted, compare its SHA-256 fingerprint with one obtained from a trusted source. **Trust Once** retries with that certificate for this attempt. **Trust and Remember** pins that certificate to the profile across launches. Cancel if you cannot verify the fingerprint.
+
+If a pinned certificate changes, Rift stops before sign-in. Verify the replacement independently before choosing **More → Forget Trusted Certificate** and reconnecting. Changing the host or port also clears the pin.
 
 ## Development
 
@@ -64,7 +69,10 @@ The Rust workspace contains the [session engine](engine/src/lib.rs) built on [Ir
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
+./scripts/test-native.sh
 ```
+
+The native test requires a logged-in macOS desktop. Pass `--keychain` to also create, read and remove a temporary synthetic password.
 
 Set `RIFT_LIBRARY_DIR` to an empty directory when testing a separate library. Use only synthetic profiles in fixtures, screenshots and bug reports.
 
